@@ -20,7 +20,7 @@ import { generatePreamble } from '../scripts/resolvers/preamble';
 function makeCtx(
   host: 'claude' | 'codex',
   tier: 1 | 2 | 3 | 4,
-  model?: string,
+  model?: TemplateContext['model'],
 ): TemplateContext {
   return {
     skillName: 'test-skill',
@@ -68,5 +68,30 @@ describe('Preamble composition order', () => {
   test('tier 1 preamble does NOT include AskUserQuestion Format (but MAY include overlay)', () => {
     const out = generatePreamble(makeCtx('claude', 1));
     expect(out).not.toContain('## AskUserQuestion Format');
+  });
+});
+
+describe('Conductor signal (skill-start script)', () => {
+  // Token-reduction Phase 1 moved the preamble bash into bin/gstack-skill-start;
+  // the Issue-8 invariant (CONDUCTOR_SESSION emitted, gated on != headless so
+  // eval/CI inside Conductor BLOCKs instead of rendering prose to nobody)
+  // lives in the script now. The render must still invoke the script and the
+  // AUQ prose still branches on the echoed line.
+  test('skill-start script emits CONDUCTOR_SESSION, gated on != headless (Issue 8)', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const script = fs.readFileSync(path.join(import.meta.dir, '..', 'bin', 'gstack-skill-start'), 'utf-8');
+    expect(script).toContain('echo "CONDUCTOR_SESSION: true"');
+    expect(script).toMatch(/"\$_SESSION_KIND" != "headless"[\s\S]*CONDUCTOR_WORKSPACE_PATH[\s\S]*CONDUCTOR_PORT[\s\S]*CONDUCTOR_SESSION: true/);
+    // #2733: spawned outranks Conductor — a spawned session inside a Conductor
+    // workspace auto-chooses instead of rendering prose to nobody.
+    expect(script).toMatch(/"\$_SESSION_KIND" != "headless"[\s\S]{0,80}"\$_SESSION_KIND" != "spawned"[\s\S]{0,200}CONDUCTOR_SESSION: true/);
+  });
+
+  test('claude preamble render invokes the script and interprets CONDUCTOR_SESSION', () => {
+    const out = generatePreamble(makeCtx('claude', 2, 'claude'));
+    expect(out).toContain('gstack-skill-start');
+    // The AUQ tool-resolution prose keys off the echoed line.
+    expect(out).toContain('CONDUCTOR_SESSION: true');
   });
 });
